@@ -1,4 +1,4 @@
-# FreeFrame (beta 0.2)
+# FreeFrame (beta 0.3)
 
 An iPhone camera app that shoots open gate (the full 4:3 sensor) video and photos with 16:9 and 9:16 guides,
 keeps takes inside the app, and lets you reframe, pick a look and export horizontal or vertical later.
@@ -6,21 +6,26 @@ The Xcode project and target are still called OpenGate; the app shows as FreeFra
 
 ## What's in this beta
 
-- **Camera:** video and photo modes, back camera (1× wide, 0.5× ultra wide) and selfie camera, the largest 4:3 format
-  the encoder can handle, 16:9 and 9:16 guides always on (the one matching how you hold the phone is drawn stronger),
-  tap to focus, focus/exposure lock, torch (video) or flash (photo), self-timer, level, volume buttons as shutter.
-- **Manual controls:** one row of chips (AUTO, ISO, SHUTTER, WB, FOCUS, EV). Tap one for its slider. Yellow means set by hand.
-  Shutter has a 180° button (1/48 at 24 fps, 1/60 at 30). White balance has presets.
-- **Screen tools (Settings):** histogram, zebras (90/95/100%), focus peaking, grid, dim outside guides.
-- **Looks:** Rec.709 Standard plus our own film looks (Rangefinder Colour, Rangefinder Mono, Disposable, Soft Print,
-  Tungsten Night, Cine Teal, Faded 70s), shown live while shooting, and import of your own .cube LUTs.
-  Takes stay clean; the look is saved with each take and added when you export, so you can change it in the library.
+- **Camera, iPhone style:** tap to focus and expose, then drag up or down to brighten or darken (the yellow sun).
+  Touch and hold for AE/AF LOCK. Pinch to zoom, or tap .5, 1 and 2. Swipe sideways to switch between video and photo.
+  Last take thumbnail bottom left, selfie camera bottom right. Volume buttons work as the shutter.
+- **Cinema top bar (like Blackmagic Camera):** frame rate, shutter, ISO and white balance always showing. Tap one to change it.
+  Shutter has a 180° button. Timecode runs while recording. Under it: the next clip name (A001C007), format and recording time left.
+- **Controls row:** the chevron at the top left opens one row with torch or flash, look, exposure, focus, stabilisation or timer,
+  screen tools (grid, level, histogram, zebras, focus peaking, sound meters) and an extra guide (1:1, 4:5 or 2.39:1).
+- **Always on:** 16:9 and 9:16 guides (the one matching how you hold the phone is drawn stronger) and a level.
+- **Looks:** our own looks modelled on well-known paid film and cinema finishes: Rec.709 Standard, Cinema Print, Daylight Cine,
+  Tungsten Night, Portrait Colour, Muted Chrome, Rangefinder Colour, Classic Mono, Disposable and Instant Print.
+  Shown live while shooting, plus import of your own .cube LUTs. Takes stay clean; the look is saved with each take
+  and added when you export, so you can change it in the library.
 - **Orientation:** each take records whether the phone was sideways or upright (motion sensors). The reframe screen
   opens on the matching shape, and a setting can save that shape straight to Photos.
-- **Library:** every video and photo stays in the app (also visible in the Files app). Nothing goes to Photos until you export.
-- **Reframe:** pick 16:9 or 9:16, drag and pinch the frame, change the look, export one or both, or save the full 4:3.
+- **Library:** every video and photo stays in the app (also visible in the Files app) with its clip name. Nothing goes to Photos until you export.
+- **Reframe (like the Insta360 app):** the screen shows the finished 16:9 or 9:16 picture. Drag the picture to move the frame
+  up, down, left or right and pinch to zoom. Add keyframes along the timeline and the frame glides between them on export.
+  The Full 4:3 view shows the whole shot with the frame box on it. Export one shape or both, or save the full 4:3.
 
-Later: multi-camera, lock screen camera button, subject tracking, keyframes, audio meters.
+Later: multi-camera, lock screen camera button, subject tracking.
 
 ## Install on your iPhone from a Mac (free Apple ID)
 
