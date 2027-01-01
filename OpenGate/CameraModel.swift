@@ -470,16 +470,17 @@ final class CameraModel: NSObject, ObservableObject {
         let saveOpenGate = settings.autoSaveOpenGate
         let keepInLibrary = settings.keepInLibrary
         let lookID = meta.lookID
+        let grain = settings.filmGrain
         guard saveOpenGate || !shapes.isEmpty else { return }
 
         isSavingToPhotos = true
         Task { @MainActor in
             do {
                 if saveOpenGate {
-                    try await VideoExporter.saveOriginalToPhotos(take: url, lookID: lookID)
+                    try await VideoExporter.saveOriginalToPhotos(take: url, lookID: lookID, grain: grain)
                 }
                 for shape in shapes {
-                    try await VideoExporter.exportToPhotos(take: url, shape: shape, framing: Framing(), lookID: lookID)
+                    try await VideoExporter.exportToPhotos(take: url, shape: shape, framing: Framing(), lookID: lookID, grain: grain)
                 }
                 // Only remove the original once everything reached Photos.
                 if !keepInLibrary {
@@ -568,16 +569,17 @@ final class CameraModel: NSObject, ObservableObject {
         let saveOpenGate = settings.autoSaveOpenGate
         let keepInLibrary = settings.keepInLibrary
         let lookID = pending.meta.lookID
+        let grain = settings.filmGrain
         guard saveOpenGate || !shapes.isEmpty else { return }
 
         isSavingToPhotos = true
         Task { @MainActor in
             do {
                 if saveOpenGate {
-                    try await PhotoExporter.exportToPhotos(photo: url, shape: nil, framing: Framing(), lookID: lookID)
+                    try await PhotoExporter.exportToPhotos(photo: url, shape: nil, framing: Framing(), lookID: lookID, grain: grain)
                 }
                 for shape in shapes {
-                    try await PhotoExporter.exportToPhotos(photo: url, shape: shape, framing: Framing(), lookID: lookID)
+                    try await PhotoExporter.exportToPhotos(photo: url, shape: shape, framing: Framing(), lookID: lookID, grain: grain)
                 }
                 if !keepInLibrary {
                     self.store.delete(url: url)

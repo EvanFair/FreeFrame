@@ -277,7 +277,7 @@ final class LookEngine {
     /// Applies a look to an image whose extent starts at 0,0.
     /// `time` moves the grain so it dances in video. `grain` false turns grain off.
     func apply(lookID: String, to input: CIImage, time: Double, grain grainOn: Bool = true) -> CIImage {
-        guard lookID != Self.naturalID, let look = look(id: lookID) else { return input }
+        guard lookID != Self.naturalID, let look = self.look(id: lookID) else { return input }
         let extent = input.extent
         guard extent.width > 1, extent.height > 1, !extent.isInfinite else { return input }
         let minDim = min(extent.width, extent.height)
