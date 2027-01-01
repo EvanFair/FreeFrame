@@ -16,7 +16,7 @@ struct LibraryView: View {
                 LazyVGrid(columns: columns, spacing: 4) {
                     ForEach(store.takes) { take in
                         NavigationLink(value: take) {
-                            TakeThumbnail(take: take)
+                            TakeThumbnail(take: take, clipName: store.meta(for: take).clipName)
                         }
                         .contextMenu {
                             Button(role: .destructive) {
@@ -54,6 +54,7 @@ struct LibraryView: View {
 /// Square thumbnail with the take's length in the corner.
 struct TakeThumbnail: View {
     let take: Take
+    var clipName: String?
     @State private var image: UIImage?
     @State private var duration: Double = 0
 
@@ -68,6 +69,17 @@ struct TakeThumbnail: View {
                 }
             }
             .clipped()
+            .overlay(alignment: .topLeading) {
+                if let clipName {
+                    Text(clipName)
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.6))
+                        .padding(3)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 Text(take.kind == .photo ? "Photo" : Self.clock(duration))
                     .font(.caption2.monospacedDigit())

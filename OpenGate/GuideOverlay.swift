@@ -10,6 +10,7 @@ struct GuideOverlay: View {
     let dimOutside: Bool
     let showGrid: Bool
     let captureAngle: CGFloat
+    var extra: ExtraGuide = .off
 
     /// Phone held sideways (capture angle 0 or 180).
     private var isSideways: Bool {
@@ -50,6 +51,15 @@ struct GuideOverlay: View {
 
                 guideBox(horizontalBox, color: .yellow, label: "16:9", strong: isSideways)
                 guideBox(verticalBox, color: .cyan, label: "9:16", strong: !isSideways)
+
+                if let aspect = extra.aspect {
+                    // The extra guide is set for the recorded picture, so it turns with the phone too.
+                    let extraBox = Self.box(in: size, aspect: isSideways ? 1 / aspect : aspect)
+                    Rectangle()
+                        .stroke(Color.white.opacity(0.8), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        .frame(width: extraBox.width, height: extraBox.height)
+                        .position(x: extraBox.midX, y: extraBox.midY)
+                }
             }
             .frame(width: size.width, height: size.height)
         }

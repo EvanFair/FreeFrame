@@ -42,6 +42,8 @@ final class LookEngine {
 
     // MARK: - The looks
 
+    /// Our own looks, each modelled on the traits of a well-known film or cinema finish
+    /// (the plan doc lists the inspiration and sources). No one else's LUT files are used.
     static let builtIn: [FilmLook] = [
         FilmLook(id: LookEngine.naturalID, name: "Natural (no look)", note: "Straight from the camera"),
 
@@ -53,6 +55,82 @@ final class LookEngine {
                      return c
                  }),
 
+        // Cinema print finish: dense contrast, crushed blue-tinted shadows, warm highlights
+        // with a soft roll-off, blues pushed to cyan, skin pushed to orange.
+        FilmLook(id: "cinemaPrint", name: "Cinema Print",
+                 note: "The dense, warm and teal finish of a film print in a cinema",
+                 grain: 0.12,
+                 grade: { input in
+                     var c = Grade.sCurve(input, 0.55)
+                     c = Grade.power(c, 1.08)
+                     c = Grade.shoulder(c, 0.78)
+                     c = Grade.splitTone(c, shadows: SIMD3(-0.015, 0.000, 0.030), highlights: SIMD3(0.035, 0.020, -0.030))
+                     c = Grade.hueBand(c, center: 220, width: 55, shift: -18)
+                     c = Grade.hueBand(c, center: 15, width: 30, shift: 8, sat: 1.05)
+                     c = Grade.hueBand(c, center: 55, width: 25, shift: 0, sat: 1.1, value: 1.04)
+                     c = Grade.saturation(c, 1.05)
+                     return c
+                 }),
+
+        // Modern daylight motion picture negative: low contrast, long highlight latitude, natural colour.
+        FilmLook(id: "daylightCine", name: "Daylight Cine",
+                 note: "Soft, natural daylight film with long highlights",
+                 grain: 0.15,
+                 grade: { input in
+                     var c = Grade.sCurve(input, 0.18)
+                     c = Grade.fade(c, 0.015)
+                     c = Grade.shoulder(c, 0.72)
+                     c = c * SIMD3<Float>(1.02, 1.0, 0.98)
+                     c = Grade.hueBand(c, center: 110, width: 40, shift: -6)
+                     c = Grade.saturation(c, 0.97)
+                     return c
+                 }),
+
+        // Fast tungsten film: cool cast in daylight, inky greens, cyan blues, warm reds,
+        // and a red-orange glow round bright lights.
+        FilmLook(id: "tungstenNight", name: "Tungsten Night",
+                 note: "Night film: cool, inky greens, red glow round lights",
+                 grain: 0.35, vignette: 0.2, bloom: 0.15, halation: 0.6,
+                 grade: { input in
+                     var c = input * SIMD3<Float>(0.92, 0.99, 1.08)
+                     c = Grade.sCurve(c, 0.25)
+                     c = Grade.hueBand(c, center: 120, width: 45, shift: 18, sat: 1.1, value: 0.88)
+                     c = Grade.hueBand(c, center: 215, width: 45, shift: -12, sat: 1.1)
+                     c = Grade.hueBand(c, center: 5, width: 30, shift: 4, sat: 1.15)
+                     c = Grade.splitTone(c, shadows: SIMD3(-0.020, 0.010, 0.030), highlights: SIMD3(0.020, 0.005, -0.010))
+                     return c
+                 }),
+
+        // Portrait colour negative: warm, creamy skin, gentle contrast, lots of highlight room, very fine grain.
+        FilmLook(id: "portraitColour", name: "Portrait Colour",
+                 note: "Warm, creamy skin and gentle contrast, like portrait film",
+                 grain: 0.1, vignette: 0.1,
+                 grade: { input in
+                     var c = Grade.sCurve(input, 0.15)
+                     c = Grade.shoulder(c, 0.7)
+                     c = Grade.splitTone(c, shadows: SIMD3(0.000, 0.005, 0.010), highlights: SIMD3(0.030, 0.015, -0.020))
+                     c = Grade.hueBand(c, center: 22, width: 28, shift: 3, sat: 0.95, value: 1.03)
+                     c = Grade.hueBand(c, center: 120, width: 50, shift: 0, sat: 1.1)
+                     c = Grade.hueBand(c, center: 210, width: 50, shift: 0, sat: 1.08)
+                     c = Grade.saturation(c, 1.03)
+                     return c
+                 }),
+
+        // Muted documentary slide look: low saturation, suppressed magenta, cool hard shadows.
+        FilmLook(id: "mutedChrome", name: "Muted Chrome",
+                 note: "Muted, cool documentary colour with firm shadows",
+                 grain: 0.12, vignette: 0.1,
+                 grade: { input in
+                     var c = Grade.sCurve(input, 0.35)
+                     c = Grade.power(c, 1.1)
+                     c = Grade.hueBand(c, center: 300, width: 50, shift: 0, sat: 0.55)
+                     c = Grade.hueBand(c, center: 0, width: 25, shift: 0, sat: 0.9, value: 0.95)
+                     c = Grade.splitTone(c, shadows: SIMD3(-0.010, 0.000, 0.020), highlights: SIMD3(0.010, 0.010, 0.000))
+                     c = Grade.saturation(c, 0.78)
+                     return c
+                 }),
+
+        // A rangefinder maker's classic colour: rich contrast, warm highlights, deep blacks.
         FilmLook(id: "rangefinder", name: "Rangefinder Colour",
                  note: "Rich contrast, warm highlights, deep blacks",
                  grain: 0.18, vignette: 0.35,
@@ -64,17 +142,20 @@ final class LookEngine {
                      return c
                  }),
 
-        FilmLook(id: "rangefinderMono", name: "Rangefinder Mono",
-                 note: "Punchy black and white with grain",
-                 grain: 0.35, vignette: 0.4,
+        // Classic 400-speed black and white: high contrast, deep blacks, fine distinct grain,
+        // blues a little lighter than reds.
+        FilmLook(id: "classicMono", name: "Classic Mono",
+                 note: "Punchy black and white with deep blacks and grain",
+                 grain: 0.4, vignette: 0.3,
                  grade: { c in
-                     let l = simd_dot(c, SIMD3<Float>(0.35, 0.55, 0.10))
+                     let l = simd_dot(c, SIMD3<Float>(0.25, 0.45, 0.30))
                      var m = SIMD3<Float>(repeating: l)
                      m = Grade.sCurve(m, 0.6)
-                     m = Grade.fade(m, 0.02)
+                     m = Grade.power(m, 1.05)
                      return m
                  }),
 
+        // Throwaway film camera: warm, faded blacks, green-tinted shadows, punchy colour, heavy grain.
         FilmLook(id: "disposable", name: "Disposable",
                  note: "Warm, faded, grainy, like a throwaway film camera",
                  grain: 0.55, vignette: 0.55, bloom: 0.3,
@@ -86,44 +167,15 @@ final class LookEngine {
                      return c
                  }),
 
-        FilmLook(id: "softPrint", name: "Soft Print",
-                 note: "Gentle contrast and warm skin, like colour print film",
-                 grain: 0.2, vignette: 0.15,
+        // Instant print: high contrast but soft colour, creamy highlights, cyan-green shadows.
+        FilmLook(id: "instant", name: "Instant Print",
+                 note: "Soft colour, creamy highlights, like an instant photo",
+                 grain: 0.2, vignette: 0.45, bloom: 0.2,
                  grade: { input in
-                     var c = Grade.sCurve(input, 0.1)
-                     c = Grade.fade(c, 0.03)
-                     c = c * SIMD3<Float>(1.03, 1.0, 0.96)
-                     c = Grade.saturation(c, 0.9)
-                     return c
-                 }),
-
-        FilmLook(id: "tungstenNight", name: "Tungsten Night",
-                 note: "Cool night film with a red glow round lights",
-                 grain: 0.3, vignette: 0.25, halation: 0.5,
-                 grade: { input in
-                     var c = input * SIMD3<Float>(0.94, 1.0, 1.06)
-                     c = Grade.sCurve(c, 0.35)
-                     c = Grade.splitTone(c, shadows: SIMD3(-0.020, 0.010, 0.030), highlights: SIMD3(0.020, 0.005, -0.010))
-                     return c
-                 }),
-
-        FilmLook(id: "cineTeal", name: "Cine Teal",
-                 note: "Teal shadows, warm highlights",
-                 grain: 0.1, vignette: 0.2,
-                 grade: { input in
-                     var c = Grade.sCurve(input, 0.35)
-                     c = Grade.splitTone(c, shadows: SIMD3(-0.030, 0.010, 0.040), highlights: SIMD3(0.040, 0.015, -0.030))
-                     return c
-                 }),
-
-        FilmLook(id: "faded70s", name: "Faded 70s",
-                 note: "Washed-out warm colour, soft highlights",
-                 grain: 0.4, vignette: 0.3,
-                 grade: { input in
-                     var c = Grade.fade(input, 0.08)
-                     c = c * 0.95
-                     c = c * SIMD3<Float>(1.04, 1.01, 0.92)
-                     c = Grade.saturation(c, 0.8)
+                     var c = Grade.sCurve(input, 0.45)
+                     c = Grade.fade(c, 0.07)
+                     c = Grade.splitTone(c, shadows: SIMD3(-0.020, 0.020, 0.020), highlights: SIMD3(0.030, 0.030, -0.020))
+                     c = Grade.saturation(c, 0.75)
                      return c
                  }),
     ]
@@ -386,6 +438,72 @@ enum Grade {
 
     static func power(_ c: SIMD3<Float>, _ p: Float) -> SIMD3<Float> {
         SIMD3<Float>(powf(clamp01(c.x), p), powf(clamp01(c.y), p), powf(clamp01(c.z), p))
+    }
+
+    /// Rolls off the highlights above `knee` so bright parts keep detail (a film shoulder).
+    static func shoulder(_ c: SIMD3<Float>, _ knee: Float) -> SIMD3<Float> {
+        let a = 0.4 / max(1 - knee, 0.01)
+        func f(_ x: Float) -> Float {
+            let x = clamp01(x)
+            guard x > knee else { return x }
+            let d = x - knee
+            return knee + d - a * d * d
+        }
+        return SIMD3<Float>(f(c.x), f(c.y), f(c.z))
+    }
+
+    /// Hue in degrees (0...360), saturation and value (0...1).
+    static func hsv(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        let r = c.x, g = c.y, b = c.z
+        let top = max(r, max(g, b)), low = min(r, min(g, b))
+        let d = top - low
+        var h: Float = 0
+        if d > 0.00001 {
+            if top == r {
+                h = 60 * fmodf((g - b) / d, 6)
+            } else if top == g {
+                h = 60 * ((b - r) / d + 2)
+            } else {
+                h = 60 * ((r - g) / d + 4)
+            }
+        }
+        if h < 0 { h += 360 }
+        let s: Float = top > 0.00001 ? d / top : 0
+        return SIMD3<Float>(h, s, top)
+    }
+
+    static func rgb(fromHSV v: SIMD3<Float>) -> SIMD3<Float> {
+        let h = fmodf(v.x + 360, 360), s = v.y, value = v.z
+        let chroma = value * s
+        let hp = h / 60
+        let x = chroma * (1 - abs(fmodf(hp, 2) - 1))
+        let m = value - chroma
+        let base: SIMD3<Float>
+        switch Int(hp) {
+        case 0: base = SIMD3<Float>(chroma, x, 0)
+        case 1: base = SIMD3<Float>(x, chroma, 0)
+        case 2: base = SIMD3<Float>(0, chroma, x)
+        case 3: base = SIMD3<Float>(0, x, chroma)
+        case 4: base = SIMD3<Float>(x, 0, chroma)
+        default: base = SIMD3<Float>(chroma, 0, x)
+        }
+        return base + SIMD3<Float>(repeating: m)
+    }
+
+    /// Changes one band of colours: turns its hue by `shift` degrees and scales its
+    /// saturation and brightness. Greys are left alone.
+    static func hueBand(_ c: SIMD3<Float>, center: Float, width: Float, shift: Float,
+                        sat: Float = 1, value: Float = 1) -> SIMD3<Float> {
+        var v = hsv(c)
+        var distance = abs(v.x - center)
+        if distance > 180 { distance = 360 - distance }
+        guard distance < width else { return c }
+        let w = 1 - distance / width
+        let weight = w * w * (3 - 2 * w) * min(v.y * 3, 1)
+        v.x = fmodf(v.x + shift * weight + 360, 360)
+        v.y = clamp01(v.y * (1 + (sat - 1) * weight))
+        v.z = v.z * (1 + (value - 1) * weight)
+        return rgb(fromHSV: v)
     }
 
     /// Adds a colour to the shadows and another to the highlights.

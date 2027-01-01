@@ -40,8 +40,16 @@ struct Framing: Codable, Equatable {
     var zoom: Double = 1.0
 }
 
+/// A frame position at a moment in a video, for moves over time (like the Insta360 app).
+struct Keyframe: Codable, Equatable, Identifiable {
+    var time: Double
+    var framing: Framing
+
+    var id: Double { time }
+}
+
 /// The small record saved next to each take (Take_....json or Photo_....json).
-/// New fields are optional so records from beta 0.1 still read.
+/// New fields are optional so records from earlier betas still read.
 struct TakeMeta: Codable, Equatable {
     var horizontal = Framing()
     var vertical = Framing()
@@ -49,6 +57,20 @@ struct TakeMeta: Codable, Equatable {
     var orientation: ShotOrientation?
     /// The look chosen when it was shot. Applied when you export, so you can change it later.
     var look: String?
+    /// Moves over time, one list per shape, sorted by time. Empty or nil means a still frame.
+    var horizontalKeys: [Keyframe]?
+    var verticalKeys: [Keyframe]?
+    /// Clip name like A001C007, as on a cinema camera.
+    var clipName: String?
+
+    init(horizontal: Framing = Framing(), vertical: Framing = Framing(),
+         orientation: ShotOrientation? = nil, look: String? = nil, clipName: String? = nil) {
+        self.horizontal = horizontal
+        self.vertical = vertical
+        self.orientation = orientation
+        self.look = look
+        self.clipName = clipName
+    }
 
     func framing(for shape: OutputShape) -> Framing {
         shape == .horizontal ? horizontal : vertical
@@ -56,6 +78,37 @@ struct TakeMeta: Codable, Equatable {
 
     mutating func setFraming(_ framing: Framing, for shape: OutputShape) {
         if shape == .horizontal { horizontal = framing } else { vertical = framing }
+    }
+
+    func keys(for shape: OutputShape) -> [Keyframe] {
+        (shape == .horizontal ? horizontalKeys : verticalKeys) ?? []
+    }
+
+    mutating func setKeys(_ keys: [Keyframe], for shape: OutputShape) {
+        let sorted = keys.sorted { $0.time < $1.time }
+        if shape == .horizontal { horizontalKeys = sorted } else { verticalKeys = sorted }
+    }
+
+    /// The frame at a moment: eased between keyframes, or the still frame when there are none.
+    func framing(for shape: OutputShape, at time: Double) -> Framing {
+        Self.interpolate(keys(for: shape), at: time) ?? framing(for: shape)
+    }
+
+    static func interpolate(_ keys: [Keyframe], at time: Double) -> Framing? {
+        guard let first = keys.first, let last = keys.last else { return nil }
+        if time <= first.time { return first.framing }
+        if time >= last.time { return last.framing }
+        for i in 0..<(keys.count - 1) {
+            let a = keys[i], b = keys[i + 1]
+            guard time >= a.time, time <= b.time else { continue }
+            let span = max(b.time - a.time, 0.0001)
+            var t = (time - a.time) / span
+            t = t * t * (3 - 2 * t)    // ease in and out
+            return Framing(centerX: a.framing.centerX + (b.framing.centerX - a.framing.centerX) * t,
+                           centerY: a.framing.centerY + (b.framing.centerY - a.framing.centerY) * t,
+                           zoom: a.framing.zoom + (b.framing.zoom - a.framing.zoom) * t)
+        }
+        return last.framing
     }
 
     var lookID: String { look ?? LookEngine.naturalID }

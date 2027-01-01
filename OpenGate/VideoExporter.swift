@@ -129,25 +129,30 @@ enum VideoExporter {
 
     /// Renders a cropped copy of a take with its look into a temporary file and returns its URL.
     /// A nil shape keeps the whole open gate picture.
-    static func exportCropped(take url: URL, shape: OutputShape?, framing: Framing,
+    static func exportCropped(take url: URL, shape: OutputShape?, framing: Framing, keys: [Keyframe] = [],
                               lookID: String, grain: Bool = true) async throws -> URL {
         let asset = AVURLAsset(url: url)
         let (display, transform) = try await videoInfo(of: url)
-        let crop = cropRect(frame: display, shape: shape, framing: framing)
-
-        // The crop as fractions of the picture (top-left origin), so the filter below
-        // works whatever pixel size Core Image hands it.
-        let nx = crop.minX / display.width
-        let ny = crop.minY / display.height
-        let nw = crop.width / display.width
-        let nh = crop.height / display.height
+        let moves = shape == nil ? [] : keys
+        // The output size comes from the widest frame used, so zooming in never upscales past it.
+        let widest = moves.map(\.framing).min(by: { $0.zoom < $1.zoom }) ?? framing
+        let sizeCrop = cropRect(frame: display, shape: shape, framing: widest)
         // Video encoders want even pixel sizes.
-        let outW = max(2, floor(crop.width / 2) * 2)
-        let outH = max(2, floor(crop.height / 2) * 2)
+        let outW = max(2, floor(sizeCrop.width / 2) * 2)
+        let outH = max(2, floor(sizeCrop.height / 2) * 2)
 
         let composition = AVMutableVideoComposition(asset: asset) { request in
             let image = VideoExporter.upright(request.sourceImage, display: display, transform: transform)
             let e = image.extent
+            // The frame for this moment: moving between keyframes, or still.
+            let f = TakeMeta.interpolate(moves, at: request.compositionTime.seconds) ?? framing
+            let crop = VideoExporter.cropRect(frame: display, shape: shape, framing: f)
+            // The crop as fractions of the picture (top-left origin), so this works
+            // whatever pixel size Core Image hands over.
+            let nx = crop.minX / display.width
+            let ny = crop.minY / display.height
+            let nw = crop.width / display.width
+            let nh = crop.height / display.height
             // Core Image's origin is bottom-left, so flip the y value.
             let rect = CGRect(x: nx * e.width,
                               y: (1 - ny - nh) * e.height,
@@ -177,9 +182,10 @@ enum VideoExporter {
     }
 
     /// Crops a take, applies its look and saves the result to Photos. Cleans up the temporary file.
-    static func exportToPhotos(take url: URL, shape: OutputShape?, framing: Framing,
+    static func exportToPhotos(take url: URL, shape: OutputShape?, framing: Framing, keys: [Keyframe] = [],
                                lookID: String, grain: Bool = true) async throws {
-        let tempURL = try await exportCropped(take: url, shape: shape, framing: framing, lookID: lookID, grain: grain)
+        let tempURL = try await exportCropped(take: url, shape: shape, framing: framing, keys: keys,
+                                              lookID: lookID, grain: grain)
         defer { try? FileManager.default.removeItem(at: tempURL) }
         try await saveToPhotos(tempURL)
     }

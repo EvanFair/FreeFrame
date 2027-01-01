@@ -3,11 +3,17 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// Reframe one video or photo: pick 16:9 or 9:16, drag and pinch the frame, pick a look,
-/// then export to Photos. It opens on the shape that matches how you held the phone.
-/// The app remembers one frame position per shape, and the look, for each take.
+/// Reframe one video or photo, like the Insta360 app: you see the 16:9 or 9:16 result and
+/// drag the picture up, down, left and right inside it (pinch to zoom). For videos you can
+/// add keyframes so the frame moves over time. Everything is saved with the take.
 struct ReframeView: View {
     let take: Take
+
+    enum ViewMode: String, CaseIterable, Identifiable {
+        case frame, full
+        var id: String { rawValue }
+        var label: String { self == .frame ? "Frame" : "Full 4:3" }
+    }
 
     @EnvironmentObject private var store: TakeStore
     @EnvironmentObject private var settings: AppSettings
@@ -15,9 +21,9 @@ struct ReframeView: View {
     @StateObject private var playback = PlaybackController()
 
     @State private var shape: OutputShape = .horizontal
+    @State private var mode: ViewMode = .frame
     @State private var meta = TakeMeta()
     @State private var displaySize = CGSize(width: 3, height: 4)
-    @State private var videoTransform = CGAffineTransform.identity
     @State private var photoPreview: UIImage?
     @State private var loaded = false
     @State private var dragStart: Framing?
@@ -26,8 +32,16 @@ struct ReframeView: View {
     @State private var message: String?
     @State private var confirmDelete = false
 
-    private var framing: Framing { meta.framing(for: shape) }
     private var isPhoto: Bool { take.kind == .photo }
+    private var keys: [Keyframe] { isPhoto ? [] : meta.keys(for: shape) }
+    /// The frame shown now: moving between keyframes while the video plays.
+    private var framing: Framing {
+        isPhoto ? meta.framing(for: shape) : meta.framing(for: shape, at: playback.current)
+    }
+    /// The keyframe at the play position, if there is one.
+    private var keyHere: Keyframe? {
+        keys.first { abs($0.time - playback.current) < 0.2 }
+    }
 
     /// How it was held: from the saved record, or from the picture's shape for 0.1 takes.
     private var orientation: ShotOrientation {
@@ -35,47 +49,41 @@ struct ReframeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Picker("Frame", selection: $shape) {
-                ForEach(OutputShape.allCases) { s in
-                    Text(s == orientation.matchingShape ? "\(s.label) · as shot" : s.label).tag(s)
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Picker("Frame", selection: $shape) {
+                    ForEach(OutputShape.allCases) { s in
+                        Text(s == orientation.matchingShape ? "\(s.label) · as shot" : s.label).tag(s)
+                    }
                 }
+                .pickerStyle(.segmented)
+                Picker("View", selection: $mode) {
+                    ForEach(ViewMode.allCases) { m in Text(m.label).tag(m) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 130)
             }
-            .pickerStyle(.segmented)
             .padding(.horizontal)
 
-            ZStack {
-                if isPhoto {
-                    if let photoPreview {
-                        Image(uiImage: photoPreview)
-                            .resizable()
-                            .scaledToFit()
-                    } else {
-                        Color.black
-                    }
-                } else {
-                    PlayerView(player: playback.player)
-                }
-                CropOverlay(shape: shape, framing: framing)
-                GeometryReader { geo in
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(cropGesture(in: geo.size))
-                }
-            }
-            .aspectRatio(displaySize.width / displaySize.height, contentMode: .fit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            stage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 12)
 
-            Text("Shot \(orientation.label). Drag to move the frame, pinch to zoom in.")
+            Text(hint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
 
             lookPicker
-            if !isPhoto { playbackBar }
+            if !isPhoto {
+                playbackBar
+                keyframeBar
+            }
             exportButtons
         }
         .padding(.vertical)
-        .navigationTitle(take.created.formatted(date: .abbreviated, time: .shortened))
+        .navigationTitle(meta.clipName ?? take.created.formatted(date: .abbreviated, time: .shortened))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -116,7 +124,6 @@ struct ReframeView: View {
                 refreshPhotoPreview()
             } else if let info = try? await VideoExporter.videoInfo(of: take.url) {
                 displaySize = info.display
-                videoTransform = info.transform
                 playback.load(take.url, lookID: meta.lookID, grain: settings.filmGrain,
                               display: info.display, transform: info.transform)
             }
@@ -128,7 +135,63 @@ struct ReframeView: View {
         }
     }
 
-    // MARK: - Pieces
+    private var hint: String {
+        let held = "Shot \(orientation.label)."
+        if mode == .full { return "\(held) Drag the box to move it, pinch to zoom in." }
+        if isPhoto { return "\(held) Drag the picture to frame it, pinch to zoom in." }
+        return keys.isEmpty
+            ? "\(held) Drag to frame it. Add keyframes to move the frame over time."
+            : "\(held) Dragging sets a keyframe at the play position."
+    }
+
+    // MARK: - Stage
+
+    @ViewBuilder private var stage: some View {
+        if mode == .frame {
+            ReframeWindow(display: displaySize, shape: shape, framing: framing) {
+                picture
+            }
+            .overlay(alignment: .topLeading) {
+                if keyHere != nil {
+                    Image(systemName: "diamond.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                        .padding(8)
+                }
+            }
+            .overlay {
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(windowGesture(in: geo.size))
+                }
+            }
+        } else {
+            ZStack {
+                picture
+                CropOverlay(shape: shape, framing: framing)
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(boxGesture(in: geo.size))
+                }
+            }
+            .aspectRatio(displaySize.width / displaySize.height, contentMode: .fit)
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        if isPhoto {
+            if let photoPreview {
+                Image(uiImage: photoPreview)
+                    .resizable()
+            } else {
+                Color.black
+            }
+        } else {
+            PlayerView(player: playback.player)
+        }
+    }
 
     private var lookPicker: some View {
         HStack {
@@ -158,11 +221,63 @@ struct ReframeView: View {
                     .font(.title3)
                     .frame(width: 36)
             }
-            Slider(value: Binding(get: { min(playback.current, playback.duration) },
-                                  set: { playback.current = $0; playback.seek(to: $0) }),
-                   in: 0...max(playback.duration, 0.1),
-                   onEditingChanged: { playback.isScrubbing = $0 })
+            ZStack {
+                Slider(value: Binding(get: { min(playback.current, playback.duration) },
+                                      set: { playback.current = $0; playback.seek(to: $0) }),
+                       in: 0...max(playback.duration, 0.1),
+                       onEditingChanged: { playback.isScrubbing = $0 })
+                keyMarks
+            }
         }
+        .padding(.horizontal)
+    }
+
+    /// Yellow diamonds on the scrubber where keyframes sit.
+    private var keyMarks: some View {
+        GeometryReader { geo in
+            ForEach(keys) { key in
+                Image(systemName: "diamond.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.yellow)
+                    .position(x: 12 + (geo.size.width - 24) * CGFloat(key.time / max(playback.duration, 0.1)),
+                              y: geo.size.height / 2 - 14)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var keyframeBar: some View {
+        HStack(spacing: 8) {
+            if let here = keyHere {
+                Button {
+                    var list = keys
+                    list.removeAll { $0.time == here.time }
+                    setKeys(list)
+                } label: {
+                    Label("Remove keyframe", systemImage: "diamond.slash")
+                }
+            } else {
+                Button {
+                    var list = keys
+                    list.append(Keyframe(time: playback.current, framing: framing))
+                    setKeys(list)
+                } label: {
+                    Label("Add keyframe", systemImage: "plus.diamond")
+                }
+            }
+            Spacer()
+            if !keys.isEmpty {
+                Text("\(keys.count) keyframe\(keys.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Clear") {
+                    meta.setFraming(framing, for: shape)
+                    setKeys([])
+                }
+            }
+        }
+        .font(.footnote.bold())
+        .buttonStyle(.bordered)
         .padding(.horizontal)
     }
 
@@ -224,14 +339,36 @@ struct ReframeView: View {
         }
     }
 
-    // MARK: - Gestures
+    // MARK: - Moving the frame
 
-    private func cropGesture(in size: CGSize) -> some Gesture {
+    /// Frame view: the picture follows your finger, so the frame moves the other way.
+    private func windowGesture(in size: CGSize) -> some Gesture {
+        let drag = DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if dragStart == nil { dragStart = framing }
+                guard let start = dragStart, size.width > 0 else { return }
+                let r = VideoExporter.cropRect(frame: displaySize, shape: shape, framing: start)
+                guard r.width > 0 else { return }
+                let scale = size.width / r.width              // screen points per picture unit
+                var f = start
+                f.centerX = start.centerX - Double(value.translation.width / (displaySize.width * scale))
+                f.centerY = start.centerY - Double(value.translation.height / (displaySize.height * scale))
+                setFraming(f)
+            }
+            .onEnded { _ in
+                dragStart = nil
+                store.save(meta, for: take)
+            }
+        return drag.simultaneously(with: pinchGesture)
+    }
+
+    /// Full view: drag the box itself.
+    private func boxGesture(in size: CGSize) -> some Gesture {
         let drag = DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if dragStart == nil { dragStart = framing }
                 guard let start = dragStart, size.width > 0, size.height > 0 else { return }
-                var f = framing
+                var f = start
                 f.centerX = start.centerX + Double(value.translation.width / size.width)
                 f.centerY = start.centerY + Double(value.translation.height / size.height)
                 setFraming(f)
@@ -240,12 +377,15 @@ struct ReframeView: View {
                 dragStart = nil
                 store.save(meta, for: take)
             }
+        return drag.simultaneously(with: pinchGesture)
+    }
 
-        let pinch = MagnifyGesture()
+    private var pinchGesture: some Gesture {
+        MagnifyGesture()
             .onChanged { value in
                 if pinchStart == nil { pinchStart = framing }
                 guard let start = pinchStart else { return }
-                var f = framing
+                var f = start
                 f.zoom = start.zoom * Double(value.magnification)
                 setFraming(f)
             }
@@ -253,12 +393,29 @@ struct ReframeView: View {
                 pinchStart = nil
                 store.save(meta, for: take)
             }
-
-        return drag.simultaneously(with: pinch)
     }
 
+    /// With keyframes, a move sets (or adds) the keyframe at the play position.
+    /// Without them it sets the one still frame.
     private func setFraming(_ f: Framing) {
-        meta.setFraming(VideoExporter.clamped(f, frame: displaySize, shape: shape), for: shape)
+        let clamped = VideoExporter.clamped(f, frame: displaySize, shape: shape)
+        if keys.isEmpty {
+            meta.setFraming(clamped, for: shape)
+            return
+        }
+        playback.pauseIfPlaying()
+        var list = keys
+        if let i = list.firstIndex(where: { abs($0.time - playback.current) < 0.2 }) {
+            list[i].framing = clamped
+        } else {
+            list.append(Keyframe(time: playback.current, framing: clamped))
+        }
+        meta.setKeys(list, for: shape)
+    }
+
+    private func setKeys(_ list: [Keyframe]) {
+        meta.setKeys(list, for: shape)
+        store.save(meta, for: take)
     }
 
     // MARK: - Export
@@ -280,6 +437,7 @@ struct ReframeView: View {
                                                                lookID: currentMeta.lookID, grain: grain)
                     } else {
                         try await VideoExporter.exportToPhotos(take: url, shape: s, framing: currentMeta.framing(for: s),
+                                                               keys: currentMeta.keys(for: s),
                                                                lookID: currentMeta.lookID, grain: grain)
                     }
                 }
@@ -313,6 +471,31 @@ struct ReframeView: View {
             }
             isExporting = false
         }
+    }
+}
+
+// MARK: - The result window (Insta360 style)
+
+/// Shows just what the export will contain: the picture, scaled and moved so the crop
+/// fills a window of the output shape.
+struct ReframeWindow<Content: View>: View {
+    let display: CGSize
+    let shape: OutputShape
+    let framing: Framing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GeometryReader { geo in
+            let r = VideoExporter.cropRect(frame: display, shape: shape, framing: framing)
+            let k = r.width > 0 ? geo.size.width / r.width : 1
+            content()
+                .frame(width: display.width * k, height: display.height * k)
+                .offset(x: -r.minX * k, y: -r.minY * k)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .clipped()
+        }
+        .aspectRatio(shape.aspect, contentMode: .fit)
+        .overlay(Rectangle().stroke(Color.white.opacity(0.8), lineWidth: 1))
     }
 }
 
@@ -377,7 +560,8 @@ final class PlaybackController: ObservableObject {
         lookBox.grain = grain
         buildItem()
         if timeObserver == nil {
-            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10),
+            // 30 times a second, so a moving frame looks smooth during playback.
+            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30),
                                                           queue: .main) { [weak self] time in
                 guard let self, !self.isScrubbing, time.seconds.isFinite else { return }
                 self.current = time.seconds
@@ -425,6 +609,12 @@ final class PlaybackController: ObservableObject {
     func togglePlay() {
         if isPlaying { player.pause() } else { player.play() }
         isPlaying.toggle()
+    }
+
+    func pauseIfPlaying() {
+        guard isPlaying else { return }
+        player.pause()
+        isPlaying = false
     }
 
     func seek(to seconds: Double) {

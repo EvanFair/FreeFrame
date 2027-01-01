@@ -54,6 +54,8 @@ final class CameraModel: NSObject, ObservableObject {
     /// The camera in use, for reading its live values on the main thread.
     private var activeDevice: AVCaptureDevice?
     private var readoutTimer: Timer?
+    private var audioTimer: Timer?
+    private var storageTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     /// What to save with each photo, by its capture id. Main thread only.
     private var pendingPhotos: [Int64: (meta: TakeMeta, ext: String)] = [:]
@@ -84,6 +86,14 @@ final class CameraModel: NSObject, ObservableObject {
     /// Briefly true when a photo is taken, to flash the screen.
     @Published var shutterBlink = false
     @Published var histogram: [Float] = []
+    /// Zoom on the current lens (1 = no zoom). The screen shows it halved on the ultra wide.
+    @Published var zoomFactor: CGFloat = 1
+    @Published var maxZoom: CGFloat = 5
+    /// Microphone level per channel, 0...1 (about -60 dB to 0 dB), and the recent peak.
+    @Published var audioLevels: [Float] = []
+    @Published var audioPeaks: [Float] = []
+    /// Estimated recording time left on the phone, in minutes.
+    @Published var minutesLeft: Int?
 
     // MARK: Manual controls (live values)
     @Published var iso: Float = 0
@@ -116,6 +126,13 @@ final class CameraModel: NSObject, ObservableObject {
         readoutTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             self?.readLiveValues()
         }
+        audioTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            self?.readAudioLevels()
+        }
+        storageTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.updateStorage()
+        }
+        updateStorage()
     }
 
     // MARK: - Start / stop
@@ -350,6 +367,7 @@ final class CameraModel: NSObject, ObservableObject {
             maxBias: device.maxExposureTargetBias,
             fps: fps)
         let torch = device.hasTorch && device.isTorchModeSupported(.on)
+        let zoomTop = min(device.activeFormat.videoMaxZoomFactor, lens == .ultraWide ? 4 : 6)
 
         DispatchQueue.main.async {
             self.formatOptions = options
@@ -361,7 +379,14 @@ final class CameraModel: NSObject, ObservableObject {
             self.exposureManual = false
             self.focusManual = false
             self.whiteBalanceManual = false
+            self.zoomFactor = 1
+            self.maxZoom = zoomTop
             self.observeRotation(of: device)
+            self.updateStorage()
+            if let zoom = self.pendingZoom {
+                self.pendingZoom = nil
+                self.setZoom(zoom, animated: true)
+            }
             self.configVersion += 1
         }
     }
@@ -445,7 +470,8 @@ final class CameraModel: NSObject, ObservableObject {
         guard !permissionDenied else { return }
         let angle = captureAngle
         let url = TakeStore.newTakeURL()
-        pendingVideos[url] = TakeMeta(orientation: ShotOrientation(captureAngle: angle), look: settings.lookID)
+        pendingVideos[url] = TakeMeta(orientation: ShotOrientation(captureAngle: angle), look: settings.lookID,
+                                      clipName: settings.takeClipName())
         sessionQueue.async {
             guard !self.movieOutput.isRecording,
                   let connection = self.movieOutput.connection(with: .video) else {
@@ -516,7 +542,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func capturePhotoNow() {
         let angle = captureAngle
-        let meta = TakeMeta(orientation: ShotOrientation(captureAngle: angle), look: settings.lookID)
+        let meta = TakeMeta(orientation: ShotOrientation(captureAngle: angle), look: settings.lookID,
+                            clipName: settings.takeClipName())
         let wantHEIF = settings.photoHEIF
         let flash = settings.flash
         sessionQueue.async {
@@ -590,6 +617,130 @@ final class CameraModel: NSObject, ObservableObject {
             }
             self.isSavingToPhotos = false
         }
+    }
+
+    // MARK: - Zoom, lenses and frame rate
+
+    /// What the zoom buttons and readout show: 0.5 on the ultra wide, 1 and up on the wide.
+    var displayZoom: CGFloat {
+        lens == .ultraWide ? zoomFactor * 0.5 : zoomFactor
+    }
+
+    /// The .5, 1× and 2 buttons. 0.5 switches to the ultra wide; 1 and 2 use the wide camera.
+    func selectZoomPreset(_ value: CGFloat) {
+        if value < 1 {
+            if lens != .ultraWide && hasUltraWide && !isRecording {
+                setLens(.ultraWide)
+            } else if lens == .ultraWide {
+                setZoom(1)
+            }
+            return
+        }
+        if lens == .ultraWide {
+            guard !isRecording else { return }
+            pendingZoom = value
+            setLens(.wide)
+        } else {
+            setZoom(value, animated: true)
+        }
+    }
+
+    private var pendingZoom: CGFloat?
+
+    /// Zoom on the current lens. Works while recording.
+    func setZoom(_ factor: CGFloat, animated: Bool = false) {
+        let f = min(max(factor, 1), maxZoom)
+        zoomFactor = f
+        sessionQueue.async {
+            guard let device = self.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                let top = device.activeFormat.videoMaxZoomFactor
+                if animated {
+                    device.ramp(toVideoZoomFactor: min(f, top), withRate: 6)
+                } else {
+                    device.videoZoomFactor = min(f, top)
+                }
+                device.unlockForConfiguration()
+            } catch {
+                self.post("Couldn't zoom.")
+            }
+        }
+    }
+
+    /// The FPS value in the top bar.
+    func setFrameRate(_ fps: Int) {
+        guard !isRecording else { return }
+        settings.frameRate = fps
+        applySettings()
+    }
+
+    /// Touch and hold: focus and expose there, then lock both (AE/AF LOCK).
+    func lockFocusAndExposure(at devicePoint: CGPoint) {
+        exposureLocked = true
+        exposureManual = false
+        focusManual = false
+        sessionQueue.async {
+            guard let device = self.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) {
+                    device.focusPointOfInterest = devicePoint
+                    device.focusMode = .autoFocus
+                }
+                if device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.autoExpose) {
+                    device.exposurePointOfInterest = devicePoint
+                    device.exposureMode = .autoExpose
+                }
+                device.unlockForConfiguration()
+            } catch {
+                self.post("Couldn't lock there.")
+                return
+            }
+            // Give focus and exposure a moment to settle, then hold them.
+            self.sessionQueue.asyncAfter(deadline: .now() + 0.7) {
+                guard let device = self.videoInput?.device else { return }
+                do {
+                    try device.lockForConfiguration()
+                    if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
+                    if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                    device.unlockForConfiguration()
+                } catch {
+                    self.post("Couldn't lock there.")
+                }
+            }
+        }
+    }
+
+    // MARK: - Audio meters and storage
+
+    private func readAudioLevels() {
+        guard settings.showAudioMeters, session.isRunning,
+              let connection = movieOutput.connection(with: .audio) else {
+            if !audioLevels.isEmpty { audioLevels = []; audioPeaks = [] }
+            return
+        }
+        // -60 dB or quieter is empty, 0 dB is full.
+        func scale(_ db: Float) -> Float { db.isFinite ? min(max((db + 60) / 60, 0), 1) : 0 }
+        let channels = connection.audioChannels.prefix(2)
+        let levels = channels.map { scale($0.averagePowerLevel) }
+        let peaks = channels.map { scale($0.peakHoldLevel) }
+        if levels != audioLevels { audioLevels = levels }
+        if peaks != audioPeaks { audioPeaks = peaks }
+    }
+
+    /// Recording time left, from free space and a rough bit rate for the current format.
+    func updateStorage() {
+        let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = values?.volumeAvailableCapacityForImportantUsage, free > 0 else {
+            minutesLeft = nil
+            return
+        }
+        let size = settings.formatID.split(separator: "x").compactMap { Double($0) }
+        let pixels = size.count == 2 ? size[0] * size[1] : 1920 * 1440
+        let bitsPerPixel = settings.useHEVC ? 0.11 : 0.2
+        let bytesPerMinute = pixels * Double(max(settings.frameRate, 1)) * bitsPerPixel / 8 * 60
+        minutesLeft = Int(Double(free) / max(bytesPerMinute, 1))
     }
 
     // MARK: - Torch
@@ -794,6 +945,8 @@ final class CameraModel: NSObject, ObservableObject {
         let newShutter = device.exposureDuration.seconds
         let newLens = device.lensPosition
         let newBias = device.exposureTargetBias
+        let newZoom = device.videoZoomFactor
+        if abs(newZoom - zoomFactor) > 0.02 { zoomFactor = newZoom }
         if abs(newISO - iso) > 0.5 { iso = newISO }
         if newShutter.isFinite, abs(newShutter - shutterSeconds) > 0.00001 { shutterSeconds = newShutter }
         if abs(newLens - lensPosition) > 0.005 { lensPosition = newLens }

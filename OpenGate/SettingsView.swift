@@ -17,6 +17,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 afterEachTake
+                clipNames
                 looks
                 screenTools
                 video
@@ -72,6 +73,18 @@ struct SettingsView: View {
         }
     }
 
+    private var clipNames: some View {
+        Section {
+            Stepper("Reel \(settings.reel)", value: $settings.reel, in: 1...999)
+            LabeledContent("Next clip", value: settings.upcomingClipName)
+            Button("Start clips again at 1") { settings.nextClip = 1 }
+        } header: {
+            Text("Clip names")
+        } footer: {
+            Text("Each video and photo gets a name like A001C007, as on a cinema camera: reel 1, clip 7. Start a new reel for each shoot day.")
+        }
+    }
+
     private var looks: some View {
         Section {
             Picker("Look", selection: $settings.lookID) {
@@ -101,7 +114,7 @@ struct SettingsView: View {
         } header: {
             Text("Look and LUTs")
         } footer: {
-            Text("You see the look live while shooting. The take itself is kept clean and the look is added when you export, so you can change it later in the library. Rec.709 Standard is a clean contrast curve, since the iPhone 13 already records standard Rec.709 video. Imported LUTs go at the end of the list; swipe one to delete it.")
+            Text("Each look is our own, modelled on the traits of a well-known film or cinema finish. You see it live while shooting. The take itself is kept clean and the look is added when you export, so you can change it later in the library. Rec.709 Standard is a clean contrast curve, since the iPhone 13 already records standard Rec.709 video. Imported LUTs go at the end of the list; swipe one to delete it.")
         }
     }
 
@@ -120,6 +133,12 @@ struct SettingsView: View {
                 }
             }
             Toggle("Focus peaking", isOn: $settings.focusPeaking)
+            Toggle("Sound meters", isOn: $settings.showAudioMeters)
+            Picker("Extra guide", selection: $settings.extraGuide) {
+                ForEach(ExtraGuide.allCases) { guide in
+                    Text(guide.label).tag(guide)
+                }
+            }
         } header: {
             Text("Screen")
         } footer: {

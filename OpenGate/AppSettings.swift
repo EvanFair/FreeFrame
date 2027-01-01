@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreGraphics
 
 /// Photo or video on the camera screen.
 enum CaptureMode: String, CaseIterable, Identifiable {
@@ -36,6 +37,30 @@ enum StabilisationSetting: String, CaseIterable, Identifiable {
     }
 }
 
+/// An extra frame guide drawn in white, as on cinema cameras.
+enum ExtraGuide: String, CaseIterable, Identifiable {
+    case off, square, fourFive, scope
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .off: return "None"
+        case .square: return "1:1"
+        case .fourFive: return "4:5"
+        case .scope: return "2.39:1"
+        }
+    }
+    /// Width divided by height, in the recorded picture.
+    var aspect: CGFloat? {
+        switch self {
+        case .off: return nil
+        case .square: return 1
+        case .fourFive: return 4.0 / 5.0
+        case .scope: return 2.39
+        }
+    }
+}
+
 /// User settings, saved in UserDefaults so they survive app restarts.
 final class AppSettings: ObservableObject {
     // MARK: After each take ("save straight to format")
@@ -57,6 +82,12 @@ final class AppSettings: ObservableObject {
     /// 0.90, 0.95 or 1.0 of full brightness.
     @Published var zebraLevel: Double { didSet { Self.store(zebraLevel, "zebraLevel") } }
     @Published var focusPeaking: Bool { didSet { Self.store(focusPeaking, "focusPeaking") } }
+    @Published var showAudioMeters: Bool { didSet { Self.store(showAudioMeters, "showAudioMeters") } }
+    @Published var extraGuide: ExtraGuide { didSet { Self.store(extraGuide.rawValue, "extraGuide") } }
+
+    // MARK: Clip names (A001C001, like a cinema camera)
+    @Published var reel: Int { didSet { Self.store(reel, "reel") } }
+    @Published var nextClip: Int { didSet { Self.store(nextClip, "nextClip") } }
 
     // MARK: Look
     @Published var lookID: String { didSet { Self.store(lookID, "lookID") } }
@@ -91,6 +122,10 @@ final class AppSettings: ObservableObject {
             "zebra": false,
             "zebraLevel": 0.95,
             "focusPeaking": false,
+            "showAudioMeters": true,
+            "extraGuide": ExtraGuide.off.rawValue,
+            "reel": 1,
+            "nextClip": 1,
             "lookID": LookEngine.naturalID,
             "filmGrain": true,
             "formatID": "",
@@ -114,6 +149,10 @@ final class AppSettings: ObservableObject {
         zebra = d.bool(forKey: "zebra")
         zebraLevel = d.double(forKey: "zebraLevel")
         focusPeaking = d.bool(forKey: "focusPeaking")
+        showAudioMeters = d.bool(forKey: "showAudioMeters")
+        extraGuide = ExtraGuide(rawValue: d.string(forKey: "extraGuide") ?? "") ?? .off
+        reel = max(1, d.integer(forKey: "reel"))
+        nextClip = max(1, d.integer(forKey: "nextClip"))
         lookID = d.string(forKey: "lookID") ?? LookEngine.naturalID
         filmGrain = d.bool(forKey: "filmGrain")
         formatID = d.string(forKey: "formatID") ?? ""
@@ -124,6 +163,15 @@ final class AppSettings: ObservableObject {
         flash = FlashSetting(rawValue: d.string(forKey: "flash") ?? "") ?? .off
         photoTimer = d.integer(forKey: "photoTimer")
     }
+
+    /// The clip name for the next take, like A001C007. Counts up each time.
+    func takeClipName() -> String {
+        let name = String(format: "A%03dC%03d", reel, nextClip)
+        nextClip += 1
+        return name
+    }
+
+    var upcomingClipName: String { String(format: "A%03dC%03d", reel, nextClip) }
 
     /// True when at least one "save straight to Photos" option is on.
     var savesAnythingToPhotos: Bool {
